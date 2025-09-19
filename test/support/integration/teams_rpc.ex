@@ -59,6 +59,14 @@ defmodule Livebook.TeamsRPC do
     :erpc.call(node, TeamsRPC, :create_org, [attrs])
   end
 
+  def update_org(node, org, attrs \\ []) do
+    :erpc.call(node, TeamsRPC, :update_org, [org, attrs])
+  end
+
+  def delete_subscription(node, org) do
+    :erpc.call(node, TeamsRPC, :delete_subscription, [org])
+  end
+
   def create_org_key(node, attrs \\ []) do
     :erpc.call(node, TeamsRPC, :create_org_key, [attrs])
   end
@@ -137,6 +145,11 @@ defmodule Livebook.TeamsRPC do
     :erpc.call(node, TeamsRPC, :create_authorization_group, [attrs])
   end
 
+  def create_org_token(node, attrs \\ []) do
+    key = :erpc.call(node, TeamsRPC, :generate_org_token, [])
+    {key, :erpc.call(node, TeamsRPC, :create_org_token, [key, attrs])}
+  end
+
   # Update resource
 
   def update_authorization_group(node, authorization_group, attrs) do
@@ -202,5 +215,9 @@ defmodule Livebook.TeamsRPC do
 
   def toggle_groups_authorization(node, deployment_group) do
     :erpc.call(node, TeamsRPC, :toggle_groups_authorization, [deployment_group])
+  end
+
+  def toggle_deployment_authorization(node, deployment_group) do
+    :erpc.call(node, TeamsRPC, :toggle_deployment_authorization, [deployment_group])
   end
 end

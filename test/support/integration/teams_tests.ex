@@ -1,5 +1,5 @@
 defmodule Livebook.TeamsIntegrationHelper do
-  alias Livebook.{Factory, Hubs, Teams, TeamsRPC}
+  alias Livebook.{Factory, Hubs, Teams, TeamsRPC, ZTA}
 
   import ExUnit.Assertions
   import Phoenix.ConnTest
@@ -12,40 +12,34 @@ defmodule Livebook.TeamsIntegrationHelper do
       {:user, _} -> Map.merge(context, create_user_hub(context.node))
       {:agent, false} -> Map.merge(context, new_agent_hub(context.node))
       {:agent, _} -> Map.merge(context, create_agent_hub(context.node))
+      {:cli, false} -> Map.merge(context, new_cli_hub(context.node))
+      {:cli, _} -> Map.merge(context, create_cli_hub(context.node))
       _otherwise -> context
     end
   end
 
-  def livebook_teams_auth(%{conn: conn, node: node, team: team, teams_for: :agent} = context) do
-    ExUnit.Callbacks.start_supervised!(
-      {Livebook.ZTA.LivebookTeams, name: LivebookWeb.ZTA, identity_key: team.id}
-    )
+  def livebook_teams_auth(%{node: node, team: team} = context) do
+    ZTA.LivebookTeams.start_link(name: context.test, identity_key: team.id)
+    {conn, code} = authenticate_user_on_teams(context.test, node, team)
 
-    {conn, code} = authenticate_user_on_teams(conn, node, team)
     Map.merge(context, %{conn: conn, code: code})
   end
 
-  @doc false
-  def create_user_hub(node) do
+  defp create_user_hub(node) do
     context = new_user_hub(node)
-    id = context.team.id
     Hubs.save_hub(context.team)
-    pid = Hubs.TeamClient.get_pid(id)
 
-    assert Process.alive?(pid)
-    assert Hubs.hub_exists?(id)
-    assert_receive {:hub_connected, ^id}, 3_000
-    assert_receive {:client_connected, ^id}, 3_000
+    ExUnit.Callbacks.on_exit(fn ->
+      Hubs.delete_hub(context.team.id)
+    end)
 
-    ExUnit.Callbacks.on_exit(fn -> Hubs.delete_hub(id) end)
-    context
+    wait_until_client_start(context)
   end
 
-  @doc false
-  def new_user_hub(node) do
+  defp new_user_hub(node) do
     {teams_key, key_hash} = generate_key_hash()
 
-    org = TeamsRPC.create_org(node)
+    org = TeamsRPC.create_org(node, trial_ends_on: Date.add(Date.utc_today(), 1))
     user = TeamsRPC.create_user(node)
     org_key = TeamsRPC.create_org_key(node, org: org, key_hash: key_hash)
     org_key_pair = TeamsRPC.create_org_key_pair(node, org: org)
@@ -56,6 +50,7 @@ defmodule Livebook.TeamsIntegrationHelper do
       Factory.build(:team,
         id: "team-#{org.name}",
         hub_name: org.name,
+        hub_emoji: "💡",
         user_id: user.id,
         org_id: org.id,
         org_key_id: org_key.id,
@@ -70,39 +65,26 @@ defmodule Livebook.TeamsIntegrationHelper do
       user: user,
       org_key: org_key,
       org_key_pair: org_key_pair,
+      session_token: token,
       team: team
     }
   end
 
-  @doc false
-  def create_agent_hub(node, opts \\ []) do
+  defp create_agent_hub(node, opts \\ []) do
     context = new_agent_hub(node, opts)
-    id = context.team.id
     Hubs.save_hub(context.team)
 
-    deployment_group_id = to_string(context.deployment_group.id)
-    org_id = to_string(context.org.id)
-    pid = Hubs.TeamClient.get_pid(id)
+    ExUnit.Callbacks.on_exit(fn ->
+      Hubs.delete_hub(context.team.id)
+    end)
 
-    assert Process.alive?(pid)
-    assert Hubs.hub_exists?(id)
-    assert_receive {:hub_connected, ^id}, 3_000
-    assert_receive {:client_connected, ^id}, 3_000
-
-    assert_receive {:agent_joined,
-                    %{hub_id: ^id, deployment_group_id: ^deployment_group_id, org_id: ^org_id} =
-                      agent},
-                   3_000
-
-    ExUnit.Callbacks.on_exit(fn -> Hubs.delete_hub(id) end)
-    Map.put_new(%{context | team: Hubs.fetch_hub!(id)}, :agent, agent)
+    wait_until_agent_start(context)
   end
 
-  @doc false
-  def new_agent_hub(node, opts \\ []) do
+  defp new_agent_hub(node, opts \\ []) do
     {teams_key, key_hash} = generate_key_hash()
 
-    org = TeamsRPC.create_org(node)
+    org = TeamsRPC.create_org(node, trial_ends_on: Date.add(Date.utc_today(), 1))
     org_key = TeamsRPC.create_org_key(node, org: org, key_hash: key_hash)
     org_key_pair = TeamsRPC.create_org_key_pair(node, org: org)
 
@@ -124,6 +106,7 @@ defmodule Livebook.TeamsIntegrationHelper do
       Factory.build(:team,
         id: "team-#{org.name}",
         hub_name: org.name,
+        hub_emoji: "💡",
         user_id: nil,
         org_id: org.id,
         org_key_id: org_key.id,
@@ -142,11 +125,65 @@ defmodule Livebook.TeamsIntegrationHelper do
     }
   end
 
-  @doc false
-  def authenticate_user_on_teams(conn, node, team) do
+  def create_cli_hub(node, opts \\ []) do
+    context = new_cli_hub(node, opts)
+
+    Hubs.save_hub(context.team)
+    ExUnit.Callbacks.on_exit(fn -> Hubs.delete_hub(context.team.id) end)
+
+    %{context | team: Hubs.fetch_hub!(context.team.id)}
+  end
+
+  def new_cli_hub(node, opts \\ []) do
+    {teams_key, key_hash} = generate_key_hash()
+
+    org = TeamsRPC.create_org(node, trial_ends_on: Date.add(Date.utc_today(), 1))
+    org_key = TeamsRPC.create_org_key(node, org: org, key_hash: key_hash)
+    org_key_pair = TeamsRPC.create_org_key_pair(node, org: org)
+
+    attrs =
+      opts
+      |> Keyword.get(:deployment_group, [])
+      |> Keyword.merge(
+        name: "angry-cat-#{Ecto.UUID.generate()}",
+        mode: :online,
+        org: org
+      )
+
+    deployment_group = TeamsRPC.create_deployment_group(node, attrs)
+    {key, org_token} = TeamsRPC.create_org_token(node, org: org)
+
+    TeamsRPC.create_billing_subscription(node, org)
+
+    team =
+      Factory.build(:team,
+        id: "team-#{org.name}",
+        hub_name: org.name,
+        hub_emoji: "🚀",
+        user_id: nil,
+        org_id: org.id,
+        org_key_id: org_key.id,
+        org_public_key: org_key_pair.public_key,
+        session_token: key,
+        teams_key: teams_key
+      )
+
+    %{
+      org_token: Map.replace!(org_token, :key_hash, key),
+      deployment_group: deployment_group,
+      org: org,
+      org_key: org_key,
+      org_key_pair: org_key_pair,
+      team: team
+    }
+  end
+
+  def authenticate_user_on_teams(name, node, team) do
+    conn = Phoenix.ConnTest.build_conn()
+
     response =
       conn
-      |> LivebookWeb.ConnCase.with_authorization(team.id)
+      |> LivebookWeb.ConnCase.with_authorization(team.id, name)
       |> get("/")
       |> html_response(200)
 
@@ -158,18 +195,80 @@ defmodule Livebook.TeamsIntegrationHelper do
 
     session =
       conn
-      |> LivebookWeb.ConnCase.with_authorization(team.id)
+      |> LivebookWeb.ConnCase.with_authorization(team.id, name)
       |> get("/", %{teams_identity: "", code: code})
       |> Plug.Conn.get_session()
 
-    conn = Plug.Test.init_test_session(conn, session)
-    authenticated_conn = get(conn, "/")
-    assigns = Map.take(authenticated_conn.assigns, [:current_user])
+    authenticated_conn = Plug.Test.init_test_session(conn, session)
+    final_conn = get(authenticated_conn, "/")
+    assigns = Map.take(final_conn.assigns, [:current_user])
 
-    {%Plug.Conn{conn | assigns: Map.merge(conn.assigns, assigns)}, code}
+    {%Plug.Conn{authenticated_conn | assigns: Map.merge(authenticated_conn.assigns, assigns)},
+     code}
+  end
+
+  def change_to_agent_session(%{node: node, teams_for: :user} = context) do
+    pid = Hubs.TeamClient.get_pid(context.team.id)
+    Hubs.TeamClient.stop(context.team.id)
+    refute Process.alive?(pid)
+
+    agent_key = context[:agent_key] || TeamsRPC.create_agent_key(node, org: context.org)
+
+    deployment_group =
+      context[:deployment_group] ||
+        TeamsRPC.create_deployment_group(node, mode: :online, org: context.org)
+
+    team = %{context.team | user_id: nil, session_token: agent_key.key}
+
+    Hubs.save_hub(team)
+
+    %{context | teams_for: :agent}
+    |> Map.put_new(:agent_key, agent_key)
+    |> Map.put_new(:deployment_group, deployment_group)
+    |> wait_until_agent_start()
+  end
+
+  def change_to_user_session(%{node: node, org: org, teams_for: :agent} = context) do
+    pid = Hubs.TeamClient.get_pid(context.team.id)
+    Hubs.TeamClient.stop(context.team.id)
+    refute Process.alive?(pid)
+
+    user = context[:user] || TeamsRPC.create_user(node)
+    session_token = context[:session_token] || TeamsRPC.associate_user_with_org(node, user, org)
+    team = %{context.team | user_id: user.id, session_token: session_token}
+
+    Hubs.save_hub(team)
+    wait_until_client_start(%{context | team: team, teams_for: :user})
   end
 
   # Private
+
+  defp wait_until_client_start(context) do
+    id = context.team.id
+    pid = Hubs.TeamClient.get_pid(id)
+
+    assert Process.alive?(pid)
+    assert Hubs.hub_exists?(id)
+
+    assert_receive {:hub_connected, ^id}, 3_000
+    assert_receive {:client_connected, ^id}, 3_000
+
+    context
+  end
+
+  defp wait_until_agent_start(context) do
+    context = wait_until_client_start(context)
+    id = context.team.id
+    deployment_group_id = to_string(context.deployment_group.id)
+    org_id = to_string(context.org.id)
+
+    assert_receive {:agent_joined,
+                    %{hub_id: ^id, deployment_group_id: ^deployment_group_id, org_id: ^org_id} =
+                      agent},
+                   3_000
+
+    Map.put_new(context, :agent, agent)
+  end
 
   defp generate_key_hash(teams_key \\ Teams.Org.teams_key()) do
     {teams_key, Teams.Org.key_hash(%Teams.Org{teams_key: teams_key})}

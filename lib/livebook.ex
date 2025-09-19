@@ -157,6 +157,10 @@ defmodule Livebook do
       config :livebook, teams_url: url, warn_on_live_teams_server: false
     end
 
+    if System.get_env("LIVEBOOK_TEAMS_AUTH") do
+      config :livebook, :persist_storage, false
+    end
+
     if Livebook.Config.boolean!("LIVEBOOK_SHUTDOWN_ENABLED", false) do
       config :livebook, :shutdown_callback, {System, :stop, []}
     end
@@ -258,6 +262,10 @@ defmodule Livebook do
 
     if agent_name = Livebook.Config.agent_name!("LIVEBOOK_AGENT_NAME") do
       config :livebook, :agent_name, agent_name
+    end
+
+    if image_registry_url = Livebook.Config.image_registry_url!("LIVEBOOK_IMAGE_REGISTRY_URL") do
+      config :livebook, :image_registry_url, image_registry_url
     end
 
     if Livebook.Config.boolean!("LIVEBOOK_FIPS", false) do
