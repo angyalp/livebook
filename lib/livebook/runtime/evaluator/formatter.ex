@@ -100,6 +100,10 @@ defmodule Livebook.Runtime.Evaluator.Formatter do
     %{type: :terminal_text, text: "Ok", chunk: false}
   end
 
+  def format_result(:evm_assembly, {:ok, value}) do
+    to_output(value)
+  end
+
   def format_result(_language, {:error, kind, error, stacktrace}) do
     formatted = format_error(kind, error, stacktrace)
     %{type: :error, message: formatted, context: error_context(error)}

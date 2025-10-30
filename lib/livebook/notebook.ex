@@ -139,7 +139,8 @@ defmodule Livebook.Notebook do
   def enabled_languages(notebook) do
     python_setup_cell_id = Cell.extra_setup_cell_id(:"pyproject.toml")
     python_enabled? = Enum.any?(notebook.setup_section.cells, &(&1.id == python_setup_cell_id))
-    if(python_enabled?, do: [:python], else: []) ++ [:elixir, :erlang]
+    # TODO Enable EVM Assembly only when its dependencies are installed.
+    if(python_enabled?, do: [:python], else: []) ++ [:elixir, :erlang, :evm_assembly]
   end
 
   @doc """

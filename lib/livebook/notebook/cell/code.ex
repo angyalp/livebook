@@ -48,7 +48,8 @@ defmodule Livebook.Notebook.Cell.Code do
     [
       %{name: "Elixir", language: :elixir},
       %{name: "Erlang", language: :erlang},
-      %{name: "Python", language: :python}
+      %{name: "Python", language: :python},
+      %{name: "EVM Assembly", language: :evm_assembly}
     ]
   end
 end

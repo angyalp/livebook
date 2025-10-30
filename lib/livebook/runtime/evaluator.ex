@@ -439,6 +439,7 @@ defmodule Livebook.Runtime.Evaluator do
         :erlang -> eval_erlang(code, context.binding, context.env, state.tmp_dir)
         :python -> eval_python(code, context.binding, context.env)
         :"pyproject.toml" -> eval_pyproject_toml(code, context.binding, context.env)
+        :evm_assembly -> eval_evm_assembly(code, context.binding, context.env)
       end
 
     evaluation_time_ms = time_diff_ms(start_time)
@@ -933,6 +934,78 @@ defmodule Livebook.Runtime.Evaluator do
 
   defp filter_erlang_code_markers(code_markers) do
     Enum.reject(code_markers, &(&1.line == 0))
+  end
+
+  defp eval_evm_assembly(code, binding, env) do
+    {result, _diagnostics} =
+      Code.with_diagnostics([log: true], fn ->
+        try do
+          quoted = evm_assembly_code_to_quoted(code, env)
+
+          {value, binding, env} =
+            Code.eval_quoted_with_env(quoted, binding, env, prune_binding: true)
+
+          result = {:ok, value, binding, env}
+          code_markers = []
+          {result, code_markers}
+        catch
+          kind, error ->
+            code_markers =
+              if is_struct(error, Exevm.Assembler.CompileError) do
+                case error.error_description do
+                  desc when is_struct(desc, Exevm.Assembler.Result.Error) ->
+                    IO.puts("error: #{desc.message}\nline #{desc.line}")
+
+                    [
+                      %{
+                        line: desc.line,
+                        description: desc.message,
+                        severity: :error
+                      }
+                    ]
+
+                  {line, :asm_lexer, error_desc} ->
+                    IO.puts("error: #{inspect(error_desc)}\nline #{line}")
+
+                    [
+                      %{
+                        line: line,
+                        description: "#{inspect(error_desc)}",
+                        severity: :error
+                      }
+                    ]
+
+                  {{line, col}, :asm_parser, error_desc} ->
+                    IO.puts("error: #{inspect(error_desc)}\nline #{line}, column #{col}")
+
+                    [
+                      %{
+                        line: line,
+                        description: "#{inspect(error_desc)}",
+                        severity: :error
+                      }
+                    ]
+
+                  _ ->
+                    []
+                end
+              else
+                []
+              end
+
+            result = {:error, kind, error, []}
+            {result, code_markers}
+        end
+      end)
+
+    result
+  end
+
+  defp evm_assembly_code_to_quoted(code, env) do
+    quoted =
+      {{:., [], [{:__aliases__, [], [:Exevm, :Assembler]}, :compile!]}, [], [code]}
+
+    Macro.expand_once(quoted, env)
   end
 
   @compile {:no_warn_undefined, {Pythonx, :eval, 2}}
