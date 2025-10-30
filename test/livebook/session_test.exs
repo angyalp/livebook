@@ -1,6 +1,7 @@
 defmodule Livebook.SessionTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
   import Livebook.HubHelpers
   import Livebook.AppHelpers
   import Livebook.SessionHelpers
@@ -2089,6 +2090,96 @@ defmodule Livebook.SessionTest do
 
         Livebook.Hubs.unset_default_hub()
       end
+    end
+  end
+
+  describe "code evaluation logging" do
+    test "logs code evaluation for regular sessions" do
+      unique_id = Utils.random_short_id()
+      # Use random ID to uniquely identify the source code of this cell
+      code_cell = %{Notebook.Cell.new(:code) | source: ~s/"#{unique_id}"/}
+      section = %{Notebook.Section.new() | cells: [code_cell]}
+      notebook = %{Notebook.new() | sections: [section]}
+
+      session = start_session(notebook: notebook)
+      Session.subscribe(session.id)
+
+      cell_id = code_cell.id
+
+      log =
+        capture_log([level: :info, metadata: [:session_mode, :code, :event]], fn ->
+          Session.queue_cell_evaluation(session.pid, cell_id)
+          assert_receive {:operation, {:add_cell_evaluation_response, _, ^cell_id, _, _}}
+        end)
+
+      # Logs from other test might be captured, so we're using an unique_id
+      assert log =~ ~s/code="#{unique_id}"/
+      assert log =~ "Evaluating code"
+      assert log =~ "session_mode=default"
+      assert log =~ "event=code.evaluate"
+    end
+
+    test "logs code evaluation for preview apps" do
+      slug = Utils.random_short_id()
+      app_settings = %{Notebook.AppSettings.new() | slug: slug}
+
+      unique_id = Utils.random_short_id()
+      # Use random ID to uniquely identify the source code of this cell
+      code_cell = %{Notebook.Cell.new(:code) | source: ~s/"#{unique_id}"/}
+      section = %{Notebook.Section.new() | cells: [code_cell]}
+      notebook = %{Notebook.new() | sections: [section], app_settings: app_settings}
+
+      session = start_session(notebook: notebook)
+      Session.subscribe(session.id)
+
+      log =
+        capture_log([level: :info, metadata: [:session_mode, :code, :event]], fn ->
+          Apps.subscribe()
+          Session.deploy_app(session.pid)
+          assert_receive {:app_created, %{slug: ^slug, pid: app_pid}}
+
+          on_exit(fn ->
+            App.close(app_pid)
+          end)
+
+          assert_receive {:app_updated,
+                          %{pid: ^app_pid, sessions: [%{app_status: %{execution: :executed}}]}}
+        end)
+
+      # Logs from other test might be captured, so we're using an unique_id
+      assert log =~ ~s/code="#{unique_id}"/
+      assert log =~ "Evaluating code"
+      assert log =~ "session_mode=app"
+      assert log =~ "event=code.evaluate"
+    end
+
+    test "does not log code evaluation for permanent apps" do
+      slug = Utils.random_short_id()
+      app_settings = %{Notebook.AppSettings.new() | slug: slug}
+
+      unique_id = Utils.random_short_id()
+      # Use random ID to uniquely identify the source code of this cell
+      code_cell = %{Notebook.Cell.new(:code) | source: ~s/"#{unique_id}"/}
+      section = %{Notebook.Section.new() | cells: [code_cell]}
+      notebook = %{Notebook.new() | sections: [section], app_settings: app_settings}
+
+      log =
+        capture_log([level: :info, metadata: [:session_mode, :code, :event]], fn ->
+          Apps.subscribe()
+
+          app_pid = deploy_notebook_sync(notebook, permanent: true)
+
+          assert_receive {:app_created, %{pid: ^app_pid}}
+
+          # The app takes a while to execute on Windows CI, with concurrent
+          # app deployments.
+          assert_receive {:app_updated,
+                          %{pid: ^app_pid, sessions: [%{app_status: %{execution: :executed}}]}},
+                         10_000
+        end)
+
+      # Logs from other test might be captured, so we're using an unique_id
+      refute log =~ unique_id
     end
   end
 
