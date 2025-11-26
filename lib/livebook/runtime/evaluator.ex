@@ -15,8 +15,6 @@ defmodule Livebook.Runtime.Evaluator do
   # and we want to keep them in the inbox, whereas a GenServer would
   # always consume them.
 
-  require Logger
-
   alias Livebook.Runtime.Evaluator
 
   @type t :: %{pid: pid(), ref: reference()}
@@ -208,7 +206,7 @@ defmodule Livebook.Runtime.Evaluator do
     map_binding = fn fun -> map_binding(evaluator, parent_refs, fun) end
 
     %{
-      env: env,
+      env: %{env | tracers: []},
       ebin_path: find_in_dictionary(dictionary, @ebin_path_key),
       map_binding: map_binding
     }

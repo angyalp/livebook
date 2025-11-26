@@ -452,7 +452,7 @@ defmodule Livebook.Session do
   end
 
   @doc """
-  Requests the given langauge to be enabled.
+  Requests the given language to be enabled.
 
   This inserts extra cells and adds dependencies if applicable.
   """
@@ -462,7 +462,7 @@ defmodule Livebook.Session do
   end
 
   @doc """
-  Requests the given langauge to be disabled.
+  Requests the given language to be disabled.
   """
   @spec disable_language(pid(), atom()) :: :ok
   def disable_language(pid, language) do
@@ -904,6 +904,7 @@ defmodule Livebook.Session do
   def init({caller_pid, opts}) do
     Livebook.Settings.subscribe()
     Livebook.Hubs.Broadcasts.subscribe([:crud, :secrets, :file_systems])
+    Livebook.Teams.Broadcasts.subscribe(:app_folders)
 
     id = Keyword.fetch!(opts, :id)
 
@@ -2025,6 +2026,13 @@ defmodule Livebook.Session do
       when event in [:file_system_created, :file_system_updated, :file_system_deleted] and
              file_system.hub_id == state.data.notebook.hub_id do
     operation = {:sync_hub_file_systems, @client_id}
+    {:noreply, handle_operation(state, operation)}
+  end
+
+  def handle_info({event, app_folder}, state)
+      when event in [:app_folder_created, :app_folder_updated, :app_folder_deleted] and
+             app_folder.hub_id == state.data.notebook.hub_id do
+    operation = {:sync_hub_app_folders, @client_id}
     {:noreply, handle_operation(state, operation)}
   end
 

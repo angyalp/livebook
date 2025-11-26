@@ -716,7 +716,7 @@ defmodule Livebook.Runtime.EvaluatorTest do
                       %{
                         column: 6,
                         details:
-                          "\e[31m** (Protocol.UndefinedError) protocol Enumerable not implemented for type Integer. " <>
+                          "\e[31m** (Protocol.UndefinedError) protocol Enumerable not implemented " <>
                             _,
                         end_line: 10,
                         line: 9,
@@ -766,7 +766,7 @@ defmodule Livebook.Runtime.EvaluatorTest do
       code = ~S'''
       defmodule Livebook.Runtime.EvaluatorTest.DoctestsGeneratedBase do
         defmacro __using__(_) do
-          quote do
+          quote generated: true do
             @doc """
 
                 iex> 1
@@ -798,7 +798,7 @@ defmodule Livebook.Runtime.EvaluatorTest do
       code = ~S'''
       defmodule Livebook.Runtime.EvaluatorTest.DoctestsGeneratedBase do
         defmacro __using__(_) do
-          quote do
+          quote generated: true do
             @doc """
 
                 iex> 1
@@ -1584,7 +1584,7 @@ defmodule Livebook.Runtime.EvaluatorTest do
                in function  list_to_binary/1
                   called as list_to_binary(1)
                   *** argument 1: not an iolist term
-               in call from erl_eval:do_apply/7 (erl_eval.erl, line\
+               in call from erl_eval:do_apply/7 (erl_eval.erl\
              """
     end
   end

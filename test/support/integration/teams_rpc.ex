@@ -163,10 +163,18 @@ defmodule Livebook.TeamsRPC do
     {key, :erpc.call(node, TeamsRPC, :create_org_token, [key, attrs])}
   end
 
+  def create_app_folder(node, attrs \\ []) do
+    :erpc.call(node, TeamsRPC, :create_app_folder, [attrs])
+  end
+
   # Update resource
 
-  def update_authorization_group(node, authorization_group, attrs) do
-    :erpc.call(node, TeamsRPC, :update_authorization_group, [authorization_group, attrs])
+  def update_authorization_group(node, authorization_group, attrs, app_folders \\ []) do
+    :erpc.call(node, TeamsRPC, :update_authorization_group, [
+      authorization_group,
+      attrs,
+      app_folders
+    ])
   end
 
   def update_user_info_groups(node, code, groups) do
@@ -191,6 +199,10 @@ defmodule Livebook.TeamsRPC do
     :erpc.call(node, TeamsRPC, :update_file_system, [file_system.external_id, org_key, attrs])
   end
 
+  def update_app_folder(node, app_folder, attrs \\ []) do
+    :erpc.call(node, TeamsRPC, :update_app_folder, [app_folder, attrs])
+  end
+
   # Delete resource
 
   def delete_user_org(node, user_id, org_id) do
@@ -204,6 +216,10 @@ defmodule Livebook.TeamsRPC do
   def delete_file_system(node, org_key, id) do
     livebook_version = Livebook.Config.app_version()
     :erpc.call(node, TeamsRPC, :delete_file_system, [id, org_key, livebook_version])
+  end
+
+  def delete_app_folder(node, app_folder) do
+    :erpc.call(node, TeamsRPC, :delete_app_folder, [app_folder])
   end
 
   # Actions

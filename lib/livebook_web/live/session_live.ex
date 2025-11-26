@@ -654,11 +654,13 @@ defmodule LivebookWeb.SessionLive do
       if data.runtime_status == :connected do
         parent_locators = Session.parent_locators_for_cell(data, cell)
         node = intellisense_node(cell)
+        language = intellisense_language(cell)
 
         ref =
           Livebook.Runtime.handle_intellisense(
             data.runtime,
             self(),
+            language,
             request,
             parent_locators,
             node
@@ -1865,6 +1867,7 @@ defmodule LivebookWeb.SessionLive do
       hub: Livebook.Hubs.fetch_hub!(data.notebook.hub_id),
       hub_secrets: data.hub_secrets,
       hub_file_systems: data.hub_file_systems,
+      hub_app_folders: data.hub_app_folders,
       any_session_secrets?:
         Session.Data.session_secrets(data.secrets, data.notebook.hub_id) != [],
       file_entries: Enum.sort_by(data.notebook.file_entries, & &1.name),
@@ -2171,6 +2174,9 @@ defmodule LivebookWeb.SessionLive do
 
   defp intellisense_node(%Cell.Smart{editor: %{intellisense_node: node_cookie}}), do: node_cookie
   defp intellisense_node(_), do: nil
+
+  defp intellisense_language(%Cell.Code{} = cell), do: cell.language
+  defp intellisense_language(_), do: :elixir
 
   defp any_stale_cell?(data) do
     data.notebook
